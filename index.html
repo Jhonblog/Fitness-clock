@@ -129,6 +129,7 @@
         let synth = window.speechSynthesis;
         let currentUtterance = null; // 追踪当前正在播放的语音
         let hasStartedOnce = false; // 标记是否已经启动过，用于隐藏设置区域
+        let wakeLock = null; // 唤醒锁引用
 
         // --- DOM 元素引用 ---
         const displayHours = document.getElementById('display-hours');
@@ -156,57 +157,79 @@
             return num.toString().padStart(2, '0');
         }
 
-        // 更新界面上的时间显示
-        function updateDisplay(secondsToDisplay) {
-            const h = Math.floor(secondsToDisplay / 3600);
-            const m = Math.floor((secondsToDisplay % 3600) / 60);
-            const s = secondsToDisplay % 60;
+        // 更新页面时间显示
+        function updateDisplay(secondsRemaining) {
+            const h = Math.floor(secondsRemaining / 3600);
+            const m = Math.floor((secondsRemaining % 3600) / 60);
+            const s = secondsRemaining % 60;
 
             displayHours.textContent = pad(h);
             displayMinutes.textContent = pad(m);
             displaySeconds.textContent = pad(s);
 
-            // 视觉警告：最后10秒变红闪烁
-            if (secondsToDisplay <= 10 && secondsToDisplay > 0) {
+            // 最后10秒视觉警告动画
+            if (secondsRemaining <= 10 && secondsRemaining > 0 && isRunning) {
                 displaySeconds.classList.add('text-danger');
             } else {
                 displaySeconds.classList.remove('text-danger');
             }
         }
 
-        // 语音播报函数
+        // 语音播报基础函数
         function speakText(text, rate = 1.0) {
-            // 确保浏览器支持
-            if ('speechSynthesis' in window) {
-                // 如果当前有正在播放的语音，先取消，确保播报及时性（特别是倒数时）
-                if (synth.speaking) {
-                    synth.cancel();
-                }
+            if (!('speechSynthesis' in window)) {
+                console.warn("当前浏览器不支持语音播报功能");
+                return;
+            }
+            
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.lang = 'zh-CN'; // 强制使用中文播报
+            utterance.rate = rate;    // 语速控制
+            
+            currentUtterance = utterance;
+            synth.speak(utterance);
+        }
 
-                currentUtterance = new SpeechSynthesisUtterance(text);
-                currentUtterance.lang = 'zh-CN'; // 设为中文
-                currentUtterance.rate = rate;    // 语速
-                
-                // 尝试寻找高质量的中文女声 (不同浏览器/操作系统的声音列表不同)
-                const voices = synth.getVoices();
-                const zhVoice = voices.find(voice => voice.lang.includes('zh') && (voice.name.includes('Xiaoxiao') || voice.name.includes('Tingting') || voice.name.includes('Female')));
-                if (zhVoice) {
-                    currentUtterance.voice = zhVoice;
+        // --- STREAMING_CHUNK:Screen Wake Lock API ---
+        
+        // 尝试获取屏幕唤醒锁
+        async function requestWakeLock() {
+            try {
+                if ('wakeLock' in navigator) {
+                    wakeLock = await navigator.wakeLock.request('screen');
+                    console.log('屏幕唤醒锁已获取');
+                    
+                    // 监听唤醒锁被系统自动释放的情况 (例如电量过低)
+                    wakeLock.addEventListener('release', () => {
+                        console.log('屏幕唤醒锁已释放');
+                    });
                 }
-
-                synth.speak(currentUtterance);
-            } else {
-                console.warn("您的浏览器不支持语音播报功能。");
+            } catch (err) {
+                // 处理权限被拒绝的错误 (常见于 iframe 预览环境)
+                if (err.name === 'NotAllowedError') {
+                    console.warn('提示: 当前环境(如嵌套网页)的安全策略限制了获取屏幕唤醒锁，这不影响倒计时使用，但设备可能会正常息屏。');
+                } else {
+                    console.warn(`无法获取屏幕唤醒锁: ${err.name}, ${err.message}`);
+                }
             }
         }
 
-        // 为了确保能获取到语音列表，有时候需要监听 voiceschanged 事件
-        if ('speechSynthesis' in window && synth.onvoiceschanged !== undefined) {
-            synth.onvoiceschanged = () => {
-                // 主动触发一次获取，以便加载声音
-                synth.getVoices();
-            };
+        // 释放屏幕唤醒锁
+        function releaseWakeLock() {
+            if (wakeLock !== null) {
+                wakeLock.release()
+                    .then(() => {
+                        wakeLock = null;
+                    });
+            }
         }
+
+        // 监听页面可见性变化，如果切回页面且正在倒计时，重新获取锁
+        document.addEventListener('visibilitychange', async () => {
+            if (wakeLock !== null && document.visibilityState === 'visible' && isRunning) {
+                await requestWakeLock();
+            }
+        });
 
         // --- STREAMING_CHUNK:Timer core logic ---
 
@@ -333,6 +356,9 @@
             textStartPause.textContent = "暂停";
             statusMessage.textContent = "计时中...";
 
+            // 获取屏幕唤醒锁，防止息屏
+            requestWakeLock();
+
             timerInterval = setInterval(tick, 1000);
         }
 
@@ -351,6 +377,9 @@
             if (synth.speaking) {
                 synth.cancel(); // 暂停时停止当前正在说的话
             }
+
+            // 暂停时释放唤醒锁
+            releaseWakeLock();
         }
 
         function resetTimer() {
@@ -383,6 +412,9 @@
             if (synth.speaking) {
                 synth.cancel();
             }
+
+            // 重置时确保释放唤醒锁
+            releaseWakeLock();
         }
 
         function finishTimer() {
@@ -396,6 +428,9 @@
             
             // 按钮变回开始状态，以便用户重新输入
             textStartPause.textContent = "重新开始";
+
+            // 倒计时结束释放唤醒锁
+            releaseWakeLock();
             
             // 稍微闪烁一下背景
             document.body.style.backgroundColor = '#fee2e2'; // Tailwind red-100
