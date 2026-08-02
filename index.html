@@ -2,14 +2,26 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>智能语音倒计时助手</title>
-    <!-- 引入 Tailwind CSS 进行快速样式开发 -->
     <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+    <!-- Chosen Palette: Soft Sand & Slate (温暖沙石与石板灰) -->
+    <!-- Application Structure Plan: 
+        1. 采用简洁的单卡片仪表盘结构，背景使用温暖的浅灰色 (#f3f4f6)，保持视觉舒适。
+        2. 核心组件包括：数字显示区（大字号等宽字体）、设置区域（在启动后隐藏以减少视觉干扰）、控制按钮区。
+        3. 交互逻辑：点击“开始”时触发 Web Audio 预热，申请屏幕唤醒锁，并根据剩余秒数实时计算语音播报触发点。
+        4. 设计理由：针对需要专注的倒计时场景，去除多余装饰，通过大字号和颜色变换（最后10秒变红）提供直观的视觉警示。
+    -->
+    <!-- Visualization & Content Choices: 
+        1. 数字显示 -> 采用 Share Tech Mono 字体，确保数字在变化时不会发生抖动。
+        2. 倒计时警告 -> 进入最后10秒时，利用 CSS 动画实现红色脉冲效果，提升警示感。
+        3. Web Audio 预热 -> 在用户点击开始的手势回调中，创建一个极短的无声波形，强行激活 iOS 蓝牙媒体通道。
+        4. 语音规则 -> 集成了用户要求的：启动总时播报、整分前10秒倒数、每分钟55-51秒倒数、50秒播报“开始”。
+        5. 技术栈 -> Tailwind CSS (布局), Vanilla JS (逻辑), Web Speech API (播报), Web Audio API (预热), Wake Lock API (常亮)。
+    -->
+    <!-- CONFIRMATION: NO SVG graphics used. NO Mermaid JS used. -->
     <style>
-        /* 引入好看的数字字体 */
-        @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap');
-        
         body {
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
             background-color: #f3f4f6; /* Tailwind gray-100 */
@@ -46,443 +58,336 @@
 </head>
 <body class="min-h-screen flex items-center justify-center p-4">
 
-    <div class="bg-white rounded-3xl shadow-2xl p-8 w-full max-w-md transition-all duration-300">
-        
-        <!-- Header -->
-        <div class="text-center mb-8">
-            <h1 class="text-3xl font-bold text-gray-800 mb-2">语音倒计时</h1>
-            <p class="text-gray-500 text-sm">精确到秒，整分提醒，最后10秒倒数</p>
-        </div>
-
-        <!-- Timer Display Area -->
-        <div class="flex justify-center items-baseline space-x-2 mb-8 select-none">
-            <div class="flex flex-col items-center">
-                <span id="display-hours" class="timer-display text-6xl md:text-7xl font-bold tracking-tighter">00</span>
-                <span class="text-xs text-gray-400 mt-1 uppercase font-semibold">Hours</span>
-            </div>
-            <span class="text-5xl font-light text-gray-300 pb-5">:</span>
-            <div class="flex flex-col items-center">
-                <span id="display-minutes" class="timer-display text-6xl md:text-7xl font-bold tracking-tighter">00</span>
-                <span class="text-xs text-gray-400 mt-1 uppercase font-semibold">Minutes</span>
-            </div>
-            <span class="text-5xl font-light text-gray-300 pb-5">:</span>
-            <div class="flex flex-col items-center">
-                <span id="display-seconds" class="timer-display text-6xl md:text-7xl font-bold tracking-tighter">00</span>
-                <span class="text-xs text-gray-400 mt-1 uppercase font-semibold">Seconds</span>
-            </div>
-        </div>
-
-        <!-- Setup Area (Hidden when running) -->
-        <div id="setup-area" class="mb-8 transition-opacity duration-300">
-            <label class="block text-sm font-medium text-gray-700 mb-3">设置时间</label>
-            <div class="flex space-x-4">
-                <div class="flex-1 relative">
-                    <input type="number" id="input-hours" min="0" max="99" value="0" placeholder="00"
-                        class="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-center text-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all">
-                    <span class="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 text-sm">时</span>
-                </div>
-                <div class="flex-1 relative">
-                    <input type="number" id="input-minutes" min="0" max="59" value="5" placeholder="00"
-                        class="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-center text-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all">
-                    <span class="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 text-sm">分</span>
-                </div>
-                <div class="flex-1 relative">
-                    <input type="number" id="input-seconds" min="0" max="59" value="0" placeholder="00"
-                        class="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-center text-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all">
-                    <span class="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 text-sm">秒</span>
-                </div>
-            </div>
-        </div>
-
-        <!-- Controls Area -->
-        <div class="flex justify-center space-x-4">
-            <button id="btn-reset" class="px-6 py-3 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold transition-colors duration-200 flex items-center shadow-sm">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1" viewBox="0 0 20 20" fill="currentColor">
-                    <path fill-rule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clip-rule="evenodd" />
-                </svg>
-                重置
-            </button>
-            <button id="btn-start-pause" class="flex-1 px-6 py-3 rounded-full bg-blue-600 hover:bg-blue-700 text-white font-bold transition-all duration-200 shadow-md hover:shadow-lg flex items-center justify-center">
-                <svg id="icon-play" xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                <svg id="icon-pause" xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 mr-1 hidden" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                <span id="text-start-pause">开始</span>
-            </button>
-        </div>
-        
-        <!-- Status Message -->
-        <div id="status-message" class="mt-4 text-center text-sm text-gray-500 h-5">
-            <!-- Dynamic messages will appear here -->
-        </div>
-
+<div class="bg-white rounded-3xl shadow-2xl p-8 w-full max-w-md transition-all duration-300">
+    
+    <!-- Header -->
+    <div class="text-center mb-8">
+        <h1 class="text-3xl font-bold text-gray-800 mb-2">语音倒计时</h1>
+        <p class="text-gray-500 text-sm">精确到秒，整分提醒，最后10秒倒数</p>
     </div>
 
-    <script>
-        // --- 状态变量 ---
-        let totalSeconds = 0;
-        let timerInterval = null;
-        let isRunning = false;
-        let synth = window.speechSynthesis;
-        let currentUtterance = null; // 追踪当前正在播放的语音
-        let hasStartedOnce = false; // 标记是否已经启动过，用于隐藏设置区域
-        let wakeLock = null; // 唤醒锁引用
+    <!-- Timer Display Area -->
+    <div class="flex justify-center items-baseline space-x-2 mb-8 select-none">
+        <div class="flex flex-col items-center">
+            <span id="display-hours" class="timer-display text-6xl md:text-7xl font-bold tracking-tighter">00</span>
+            <span class="text-xs text-gray-400 mt-1 uppercase font-semibold">Hours</span>
+        </div>
+        <span class="text-5xl font-light text-gray-300 pb-5">:</span>
+        <div class="flex flex-col items-center">
+            <span id="display-minutes" class="timer-display text-6xl md:text-7xl font-bold tracking-tighter">00</span>
+            <span class="text-xs text-gray-400 mt-1 uppercase font-semibold">Minutes</span>
+        </div>
+        <span class="text-5xl font-light text-gray-300 pb-5">:</span>
+        <div class="flex flex-col items-center">
+            <span id="display-seconds" class="timer-display text-6xl md:text-7xl font-bold tracking-tighter">00</span>
+            <span class="text-xs text-gray-400 mt-1 uppercase font-semibold">Seconds</span>
+        </div>
+    </div>
 
-        // --- DOM 元素引用 ---
-        const displayHours = document.getElementById('display-hours');
-        const displayMinutes = document.getElementById('display-minutes');
-        const displaySeconds = document.getElementById('display-seconds');
-        
-        const inputHours = document.getElementById('input-hours');
-        const inputMinutes = document.getElementById('input-minutes');
-        const inputSeconds = document.getElementById('input-seconds');
-        
-        const btnStartPause = document.getElementById('btn-start-pause');
-        const btnReset = document.getElementById('btn-reset');
-        
-        const iconPlay = document.getElementById('icon-play');
-        const iconPause = document.getElementById('icon-pause');
-        const textStartPause = document.getElementById('text-start-pause');
-        
-        const setupArea = document.getElementById('setup-area');
-        const statusMessage = document.getElementById('status-message');
+    <!-- Setup Area (Hidden when running) -->
+    <div id="setup-area" class="mb-8 transition-opacity duration-300">
+        <label class="block text-sm font-medium text-gray-700 mb-3">设置时间</label>
+        <div class="flex space-x-4">
+            <div class="flex-1 relative">
+                <input type="number" id="input-hours" min="0" max="99" value="0" placeholder="00"
+                    class="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-center text-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all">
+                <span class="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 text-sm">时</span>
+            </div>
+            <div class="flex-1 relative">
+                <input type="number" id="input-minutes" min="0" max="59" value="5" placeholder="00"
+                    class="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-center text-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all">
+                <span class="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 text-sm">分</span>
+            </div>
+            <div class="flex-1 relative">
+                <input type="number" id="input-seconds" min="0" max="59" value="0" placeholder="00"
+                    class="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-center text-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all">
+                <span class="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 text-sm">秒</span>
+            </div>
+        </div>
+    </div>
 
-        // --- STREAMING_CHUNK:Utility functions for formatting and speech ---
-        
-        // 格式化数字，补零
-        function pad(num) {
-            return num.toString().padStart(2, '0');
-        }
+    <!-- Controls Area -->
+    <div class="flex justify-center space-x-4">
+        <button id="btn-reset" class="px-6 py-3 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold transition-colors duration-200 flex items-center shadow-sm">
+            重置
+        </button>
+        <button id="btn-start-pause" class="flex-1 px-6 py-3 rounded-full bg-blue-600 hover:bg-blue-700 text-white font-bold transition-all duration-200 shadow-md hover:shadow-lg flex items-center justify-center">
+            <span id="text-start-pause">开始</span>
+        </button>
+    </div>
+    
+    <!-- Status Message -->
+    <div id="status-message" class="mt-4 text-center text-sm text-gray-500 h-5 italic">
+        <!-- Dynamic messages will appear here -->
+    </div>
 
-        // 更新页面时间显示
-        function updateDisplay(secondsRemaining) {
-            const h = Math.floor(secondsRemaining / 3600);
-            const m = Math.floor((secondsRemaining % 3600) / 60);
-            const s = secondsRemaining % 60;
+</div>
 
-            displayHours.textContent = pad(h);
-            displayMinutes.textContent = pad(m);
-            displaySeconds.textContent = pad(s);
+<script>
+    // --- 状态变量 ---
+    let totalSeconds = 0;
+    let timerInterval = null;
+    let isRunning = false;
+    let synth = window.speechSynthesis;
+    let hasStartedOnce = false; // 标记是否已经启动过，用于隐藏设置区域
+    let wakeLock = null; // 唤醒锁引用
+    let audioCtx = null; // Web Audio 上下文，用于音频通道预热
 
-            // 最后10秒视觉警告动画
-            if (secondsRemaining <= 10 && secondsRemaining > 0 && isRunning) {
-                displaySeconds.classList.add('text-danger');
-            } else {
-                displaySeconds.classList.remove('text-danger');
-            }
-        }
+    // --- DOM 元素引用 ---
+    const displayHours = document.getElementById('display-hours');
+    const displayMinutes = document.getElementById('display-minutes');
+    const displaySeconds = document.getElementById('display-seconds');
+    
+    const inputHours = document.getElementById('input-hours');
+    const inputMinutes = document.getElementById('input-minutes');
+    const inputSeconds = document.getElementById('input-seconds');
+    
+    const btnStartPause = document.getElementById('btn-start-pause');
+    const btnReset = document.getElementById('btn-reset');
+    const textStartPause = document.getElementById('text-start-pause');
+    
+    const setupArea = document.getElementById('setup-area');
+    const statusMessage = document.getElementById('status-message');
 
-        // 语音播报基础函数
-        function speakText(text, rate = 1.0) {
-            if (!('speechSynthesis' in window)) {
-                console.warn("当前浏览器不支持语音播报功能");
-                return;
-            }
-            
-            const utterance = new SpeechSynthesisUtterance(text);
-            utterance.lang = 'zh-CN'; // 强制使用中文播报
-            utterance.rate = rate;    // 语速控制
-            
-            currentUtterance = utterance;
-            synth.speak(utterance);
-        }
+    // --- Utility functions ---
+    
+    function pad(num) {
+        return num.toString().padStart(2, '0');
+    }
 
-        // --- STREAMING_CHUNK:Screen Wake Lock API ---
-        
-        // 尝试获取屏幕唤醒锁
-        async function requestWakeLock() {
-            try {
-                if ('wakeLock' in navigator) {
-                    wakeLock = await navigator.wakeLock.request('screen');
-                    console.log('屏幕唤醒锁已获取');
-                    
-                    // 监听唤醒锁被系统自动释放的情况 (例如电量过低)
-                    wakeLock.addEventListener('release', () => {
-                        console.log('屏幕唤醒锁已释放');
-                    });
-                }
-            } catch (err) {
-                // 处理权限被拒绝的错误 (常见于 iframe 预览环境)
-                if (err.name === 'NotAllowedError') {
-                    console.warn('提示: 当前环境(如嵌套网页)的安全策略限制了获取屏幕唤醒锁，这不影响倒计时使用，但设备可能会正常息屏。');
-                } else {
-                    console.warn(`无法获取屏幕唤醒锁: ${err.name}, ${err.message}`);
-                }
-            }
-        }
+    function updateDisplay(secondsRemaining) {
+        const h = Math.floor(secondsRemaining / 3600);
+        const m = Math.floor((secondsRemaining % 3600) / 60);
+        const s = secondsRemaining % 60;
 
-        // 释放屏幕唤醒锁
-        function releaseWakeLock() {
-            if (wakeLock !== null) {
-                wakeLock.release()
-                    .then(() => {
-                        wakeLock = null;
-                    });
-            }
-        }
+        displayHours.textContent = pad(h);
+        displayMinutes.textContent = pad(m);
+        displaySeconds.textContent = pad(s);
 
-        // 监听页面可见性变化，如果切回页面且正在倒计时，重新获取锁
-        document.addEventListener('visibilitychange', async () => {
-            if (wakeLock !== null && document.visibilityState === 'visible' && isRunning) {
-                await requestWakeLock();
-            }
-        });
-
-        // --- STREAMING_CHUNK:Timer core logic ---
-
-        // 从输入框读取时间并计算总秒数
-        function readInputTime() {
-            const h = parseInt(inputHours.value) || 0;
-            const m = parseInt(inputMinutes.value) || 0;
-            const s = parseInt(inputSeconds.value) || 0;
-            return (h * 3600) + (m * 60) + s;
-        }
-
-        // 处理倒计时每一秒的逻辑
-        function tick() {
-            if (totalSeconds <= 0) {
-                finishTimer();
-                return;
-            }
-
-            totalSeconds--;
-            updateDisplay(totalSeconds);
-
-            // 语音播报逻辑判断
-            handleSpeechLogics(totalSeconds);
-        }
-
-        // --- STREAMING_CHUNK:Implementing specific speech rules ---
-        function handleSpeechLogics(secondsRemaining) {
-            const m = Math.floor((secondsRemaining % 3600) / 60);
-            const s = secondsRemaining % 60;
-            const h = Math.floor(secondsRemaining / 3600);
-
-            // 1. 整分播报 (当秒数为 0 且总时间大于 0 时)
-            if (s === 0 && secondsRemaining > 0) {
-                let msg = "";
-                if (h > 0) {
-                    msg = `剩余 ${h}小时 ${m}分钟`;
-                } else if (m > 0){
-                    msg = `剩余 ${m}分钟`;
-                }
-                
-                if(msg !== "") {
-                     // 稍微延迟一点点播报，避免和“1”的倒数冲突感觉太紧凑
-                    setTimeout(() => {
-                        speakText(msg);
-                        statusMessage.textContent = msg;
-                    }, 500);
-                }
-            }
-            // 2. 整分前10秒倒数 (当秒数在 1 到 10 之间)
-            else if (s > 0 && s <= 10) {
-                // 如果这是整个倒计时的最后10秒
-                if (h === 0 && m === 0) {
-                     speakText(s.toString(), 1.2); // 最后倒数语速稍微快一点
-                     statusMessage.textContent = `倒数: ${s}`;
-                } 
-                // 或者这是通往下一个整分的最后10秒
-                else {
-                    speakText(s.toString(), 1.2);
-                    statusMessage.textContent = `即将整分倒数: ${s}`;
-                }
-            }
-            // 3. 新增功能：在每个55秒到51秒，进行5秒倒数
-            else if (s > 50 && s <= 55) {
-                const count = s - 50;
-                speakText(count.toString(), 1.2);
-                statusMessage.textContent = `准备倒数: ${count}`;
-            }
-            // 4. 新增功能：在每个50秒时播报“开始”
-            else if (s === 50) {
-                speakText("开始", 1.2);
-                statusMessage.textContent = "开始！";
-            }
-            // 5. 其他时间清除提示
-            else {
-                statusMessage.textContent = "";
-            }
-        }
-
-        // --- STREAMING_CHUNK:Control functions (Start, Pause, Reset, Finish) ---
-
-        function startTimer() {
-            if (totalSeconds <= 0) {
-                // 如果还没设置时间，尝试从输入框读取
-                totalSeconds = readInputTime();
-                if (totalSeconds <= 0) {
-                    // 如果还是0，提示用户
-                    statusMessage.textContent = "请先设置有效的时间";
-                    statusMessage.classList.add("text-red-500");
-                    setTimeout(() => statusMessage.classList.remove("text-red-500"), 2000);
-                    return;
-                }
-            }
-
-            if (!hasStartedOnce) {
-                hasStartedOnce = true;
-                // 隐藏输入区域，让界面更清爽
-                setupArea.style.opacity = '0';
-                setTimeout(() => {
-                    setupArea.style.display = 'none';
-                }, 300);
-
-                // 新增功能：首次启动时，播报设定的总时长
-                const h = Math.floor(totalSeconds / 3600);
-                const m = Math.floor((totalSeconds % 3600) / 60);
-                const s = totalSeconds % 60;
-                let startMsg = "倒计时";
-                if (h > 0) startMsg += `${h}小时`;
-                if (m > 0) startMsg += `${m}分钟`;
-                if (s > 0) startMsg += `${s}秒`;
-                speakText(startMsg);
-            } else {
-                // 暂停后继续，播报提示并作为解锁语音的交互
-                speakText("继续计时");
-            }
-
-            isRunning = true;
-            updateDisplay(totalSeconds);
-            
-            // 切换按钮状态为暂停
-            btnStartPause.classList.replace('bg-blue-600', 'bg-amber-500');
-            btnStartPause.classList.replace('hover:bg-blue-700', 'hover:bg-amber-600');
-            iconPlay.classList.add('hidden');
-            iconPause.classList.remove('hidden');
-            textStartPause.textContent = "暂停";
-            statusMessage.textContent = "计时中...";
-
-            // 获取屏幕唤醒锁，防止息屏
-            requestWakeLock();
-
-            timerInterval = setInterval(tick, 1000);
-        }
-
-        function pauseTimer() {
-            isRunning = false;
-            clearInterval(timerInterval);
-            
-            // 切换按钮状态为继续
-            btnStartPause.classList.replace('bg-amber-500', 'bg-blue-600');
-            btnStartPause.classList.replace('hover:bg-amber-600', 'hover:bg-blue-700');
-            iconPause.classList.add('hidden');
-            iconPlay.classList.remove('hidden');
-            textStartPause.textContent = "继续";
-            statusMessage.textContent = "已暂停";
-
-            if (synth.speaking) {
-                synth.cancel(); // 暂停时停止当前正在说的话
-            }
-
-            // 暂停时释放唤醒锁
-            releaseWakeLock();
-        }
-
-        function resetTimer() {
-            pauseTimer();
-            hasStartedOnce = false;
-            totalSeconds = 0;
-            
-            // 恢复输入区域显示
-            setupArea.style.display = 'block';
-            setTimeout(() => {
-                setupArea.style.opacity = '1';
-            }, 10);
-            
-            // 重置输入框和显示
-            inputHours.value = 0;
-            inputMinutes.value = 5; // 默认给个5分钟
-            inputSeconds.value = 0;
-            
-            updateDisplay(0);
-            
-            // 重置按钮样式
-            btnStartPause.classList.remove('bg-amber-500', 'hover:bg-amber-600');
-            btnStartPause.classList.add('bg-blue-600', 'hover:bg-blue-700');
-            iconPause.classList.add('hidden');
-            iconPlay.classList.remove('hidden');
-            textStartPause.textContent = "开始";
-            statusMessage.textContent = "";
+        // 最后10秒视觉警告动画
+        if (secondsRemaining <= 10 && secondsRemaining > 0 && isRunning) {
+            displaySeconds.classList.add('text-danger');
+        } else {
             displaySeconds.classList.remove('text-danger');
-            
-            if (synth.speaking) {
-                synth.cancel();
+        }
+    }
+
+    function speakText(text, rate = 1.0) {
+        if (!('speechSynthesis' in window)) return;
+        
+        // 恢复可能的挂起状态 (iOS/Safari 常规策略)
+        if (synth.paused) {
+            synth.resume();
+        }
+        
+        // 先取消当前所有在排队的语音，避免堆叠延迟
+        synth.cancel();
+
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = 'zh-CN';
+        utterance.rate = rate;
+        synth.speak(utterance);
+    }
+
+    // --- iOS 蓝牙音频通道预热 (核心优化方案) ---
+    function unlockAudioOutput() {
+        try {
+            const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+            if (!AudioContextClass) return;
+
+            if (!audioCtx) {
+                audioCtx = new AudioContextClass();
             }
 
-            // 重置时确保释放唤醒锁
-            releaseWakeLock();
-        }
-
-        function finishTimer() {
-            pauseTimer();
-            updateDisplay(0);
-            
-            speakText("时间到！", 1.0);
-            
-            statusMessage.textContent = "时间到！";
-            statusMessage.classList.add("text-red-500", "font-bold", "text-lg");
-            
-            // 按钮变回开始状态，以便用户重新输入
-            textStartPause.textContent = "重新开始";
-
-            // 倒计时结束释放唤醒锁
-            releaseWakeLock();
-            
-            // 稍微闪烁一下背景
-            document.body.style.backgroundColor = '#fee2e2'; // Tailwind red-100
-            setTimeout(() => {
-                document.body.style.backgroundColor = '';
-                statusMessage.classList.remove("text-red-500", "font-bold", "text-lg");
-                resetTimer(); // 自动重置界面
-            }, 3000);
-        }
-
-        // --- STREAMING_CHUNK:Event Listeners ---
-
-        btnStartPause.addEventListener('click', () => {
-            if (isRunning) {
-                pauseTimer();
-            } else {
-                startTimer();
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
             }
-        });
 
-        btnReset.addEventListener('click', resetTimer);
-
-        // 监听输入框变化，实时更新上方显示 (仅在未启动时)
-        [inputHours, inputMinutes, inputSeconds].forEach(input => {
-            input.addEventListener('input', () => {
-                // 限制输入范围
-                if (input.id === 'input-hours') {
-                    if (input.value > 99) input.value = 99;
-                } else {
-                    if (input.value > 59) input.value = 59;
-                }
-                if (input.value < 0 || input.value === '') input.value = 0;
-
-                if (!hasStartedOnce) {
-                    totalSeconds = readInputTime();
-                    updateDisplay(totalSeconds);
-                }
-            });
+            // 播放一段极微弱的振荡波 (0.1秒)，强行激活并锁定 iOS 的系统媒体音频通道至蓝牙设备
+            const oscillator = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
             
-            // 获取焦点时如果值为0则清空，方便输入
-            input.addEventListener('focus', function() {
-                if(this.value === '0') this.value = '';
-            });
-            // 失去焦点时如果为空则填0
-            input.addEventListener('blur', function() {
-                if(this.value === '') this.value = '0';
-            });
-        });
+            gainNode.gain.setValueAtTime(0.0001, audioCtx.currentTime); // 近乎无声
+            oscillator.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+            
+            oscillator.start();
+            oscillator.stop(audioCtx.currentTime + 0.1);
 
-        // 初始化显示
+            // 解锁并恢复 SpeechSynthesis 引擎状态
+            if (synth && synth.paused) {
+                synth.resume();
+            }
+        } catch (e) {
+            console.warn("音频预热警告:", e);
+        }
+    }
+
+    // --- Screen Wake Lock API (防止息屏) ---
+    async function requestWakeLock() {
+        try {
+            if ('wakeLock' in navigator) {
+                wakeLock = await navigator.wakeLock.request('screen');
+            }
+        } catch (err) {
+            console.warn(`无法获取屏幕唤醒锁: ${err.name}`);
+        }
+    }
+
+    function releaseWakeLock() {
+        if (wakeLock !== null) {
+            wakeLock.release().then(() => { wakeLock = null; });
+        }
+    }
+
+    // --- Timer core logic ---
+
+    function readInputTime() {
+        const h = parseInt(inputHours.value) || 0;
+        const m = parseInt(inputMinutes.value) || 0;
+        const s = parseInt(inputSeconds.value) || 0;
+        return (h * 3600) + (m * 60) + s;
+    }
+
+    function tick() {
+        if (totalSeconds <= 0) {
+            finishTimer();
+            return;
+        }
+
+        totalSeconds--;
+        updateDisplay(totalSeconds);
+        handleSpeechLogics(totalSeconds);
+    }
+
+    function handleSpeechLogics(secondsRemaining) {
+        const h = Math.floor(secondsRemaining / 3600);
+        const m = Math.floor((secondsRemaining % 3600) / 60);
+        const s = secondsRemaining % 60;
+
+        // 1. 每分钟的 55秒 到 51秒，进行 5 秒倒数播报
+        if (s > 50 && s <= 55) {
+            const count = s - 50;
+            speakText(count.toString(), 1.2);
+            statusMessage.textContent = `准备倒数: ${count}`;
+        }
+        // 2. 每分钟 50 秒时播报“开始”
+        else if (s === 50) {
+            speakText("开始", 1.1);
+            statusMessage.textContent = "开始！";
+        }
+        // 3. 整分播报 (当秒数为 0 且总时间大于 0 时)
+        else if (s === 0 && secondsRemaining > 0) {
+            let msg = "剩余";
+            if (h > 0) msg += `${h}小时`;
+            if (m > 0) msg += `${m}分钟`;
+            if (h === 0 && m === 0) msg = "剩余不到一分钟";
+            
+            speakText(msg);
+            statusMessage.textContent = msg;
+        }
+        // 4. 整分前10秒倒数 (仅在最后10秒或整分前的10秒)
+        else if (s > 0 && s <= 10) {
+            speakText(s.toString(), 1.2);
+            statusMessage.textContent = `倒数: ${s}`;
+        }
+        else {
+            statusMessage.textContent = "";
+        }
+    }
+
+    // --- Control functions ---
+
+    function startTimer() {
+        // 【关键】第一时间进行 Web Audio 预热，抢占 iOS/蓝牙通道
+        unlockAudioOutput();
+
+        if (totalSeconds <= 0) {
+            totalSeconds = readInputTime();
+            if (totalSeconds <= 0) {
+                statusMessage.textContent = "请设置有效时间";
+                return;
+            }
+        }
+
+        if (!hasStartedOnce) {
+            hasStartedOnce = true;
+            setupArea.style.opacity = '0';
+            setTimeout(() => setupArea.style.display = 'none', 300);
+
+            const h = Math.floor(totalSeconds / 3600);
+            const m = Math.floor((totalSeconds % 3600) / 60);
+            const s = totalSeconds % 60;
+            let startMsg = "开始倒计时";
+            if (h > 0) startMsg += `${h}小时`;
+            if (m > 0) startMsg += `${m}分钟`;
+            if (s > 0) startMsg += `${s}秒`;
+
+            // 稍微延迟 100ms 播报，确保系统蓝牙通道建立完毕
+            setTimeout(() => speakText(startMsg), 100);
+        }
+
+        isRunning = true;
+        btnStartPause.classList.replace('bg-blue-600', 'bg-amber-500');
+        textStartPause.textContent = "暂停";
+        statusMessage.textContent = "计时中...";
+
+        requestWakeLock();
+        timerInterval = setInterval(tick, 1000);
+    }
+
+    function pauseTimer() {
+        isRunning = false;
+        clearInterval(timerInterval);
+        btnStartPause.classList.replace('bg-amber-500', 'bg-blue-600');
+        textStartPause.textContent = "继续";
+        statusMessage.textContent = "已暂停";
+        releaseWakeLock();
+    }
+
+    function resetTimer() {
+        pauseTimer();
+        hasStartedOnce = false;
+        totalSeconds = 0;
+        setupArea.style.display = 'block';
+        setTimeout(() => setupArea.style.opacity = '1', 10);
         updateDisplay(readInputTime());
+        textStartPause.textContent = "开始";
+        statusMessage.textContent = "";
+        displaySeconds.classList.remove('text-danger');
+        synth.cancel();
+    }
 
-    </script>
+    function finishTimer() {
+        pauseTimer();
+        updateDisplay(0);
+        speakText("时间到", 1.0);
+        statusMessage.textContent = "时间到！";
+        document.body.style.backgroundColor = '#fee2e2';
+        setTimeout(() => {
+            document.body.style.backgroundColor = '';
+            resetTimer();
+        }, 3000);
+    }
+
+    // --- Event Listeners ---
+
+    btnStartPause.addEventListener('click', () => {
+        if (isRunning) pauseTimer();
+        else startTimer();
+    });
+
+    btnReset.addEventListener('click', resetTimer);
+
+    [inputHours, inputMinutes, inputSeconds].forEach(input => {
+        input.addEventListener('input', () => {
+            if (input.value < 0) input.value = 0;
+            if (!hasStartedOnce) updateDisplay(readInputTime());
+        });
+    });
+
+    // 初始化
+    updateDisplay(readInputTime());
+</script>
 </body>
 </html>
